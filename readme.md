@@ -1,4 +1,4 @@
-Aplicação console .NET que lê o schema de uma entidade do Dataverse, cria as colunas correspondentes em uma tabela PostgreSQL e insere os dados.
+Aplicação console .NET que lê o schema de uma entidade do Dataverse, cria a tabela PostgreSQL homônima (se necessário), cria as colunas e insere os dados.
 
 ---
 
@@ -6,20 +6,23 @@ Aplicação console .NET que lê o schema de uma entidade do Dataverse, cria as 
 
 1. Lê o `appsettings.json` para obter as configurações de conexão
 2. Conecta ao Dataverse e extrai os metadados dos atributos da entidade configurada
-3. Cria as colunas na tabela PostgreSQL com base nos tipos de cada atributo (`ADD COLUMN IF NOT EXISTS`)
-4. Lê os registros da entidade (com paginação) e insere registro a registro na tabela
+3. Usa o `EntityName` como nome da tabela no PostgreSQL
+4. Se a tabela não existir, cria com todas as colunas; se existir, adiciona colunas faltantes (`ADD COLUMN IF NOT EXISTS`)
+5. Lê os registros da entidade (com paginação) e insere registro a registro na tabela
 
 ### Mapeamento de tipos
 
-| Dataverse                         | PostgreSQL                      |
-|-----------------------------------|---------------------------------|
-| Integer                           | integer                         |
-| String                            | character varying               |
-| Memo                              | text                            |
-| Decimal / Money                   | numeric                         |
-| Boolean                           | boolean                         |
-| DateTime                          | timestamp without time zone     |
-| Uniqueidentifier (incl. PrimaryId)| uuid                            |
+| Dataverse                         | PostgreSQL                      | Valor gravado                          |
+|-----------------------------------|---------------------------------|----------------------------------------|
+| Integer                           | integer                         | número                                 |
+| String                            | character varying               | texto                                  |
+| Memo                              | text                            | texto                                  |
+| Decimal / Money                   | numeric                         | número decimal                         |
+| Boolean                           | boolean                         | true/false                             |
+| DateTime                          | timestamp without time zone     | data/hora                              |
+| Uniqueidentifier (incl. PrimaryId)| uuid                            | GUID                                   |
+| Lookup / Customer                 | uuid                            | GUID do registro relacionado           |
+| Picklist / State / Status         | integer                         | valor numérico da opção                |
 
 ---
 
@@ -28,8 +31,7 @@ Aplicação console .NET que lê o schema de uma entidade do Dataverse, cria as 
 - .NET Framework 4.6.2
 - Visual Studio 2019 ou superior
 - Acesso ao ambiente Dataverse com permissão de leitura na entidade
-- Acesso ao banco PostgreSQL com permissão de `ALTER` e `INSERT` na tabela
-- A tabela de destino já deve existir no PostgreSQL antes de executar
+- Acesso ao banco PostgreSQL com permissão de `CREATE`, `ALTER` e `INSERT`
 
 ---
 
@@ -43,12 +45,10 @@ Aplicação console .NET que lê o schema de uma entidade do Dataverse, cria as 
 
 **PostgreSQL**
 - `ConnectionString` — string de conexão completa com o banco PostgreSQL
-- `TableName` — nome da tabela de destino (pode ser `schema.tabela` ou apenas o nome)
 
 **Dataverse**
 - `ConnectionString` — string de conexão OAuth com o ambiente Dataverse
-- `EntityName` — nome lógico da entidade de origem (ex: `dev_minhaentidade`)
-- `FieldPrefix` — prefixo removido do logical name ao gerar o nome da coluna (ex: `dev_`)
+- `EntityName` — nome lógico da entidade de origem (também usado como nome da tabela no PostgreSQL), ex: `dev_minhaentidade` ou `contact`
 
 ---
 
@@ -78,8 +78,12 @@ O progresso é exibido no console coluna a coluna e registro a registro. Em caso
 
 ## Observações
 
+- A tabela e as colunas no PostgreSQL espelham os logical names do Dataverse (sem renomear)
+- Se a tabela não existir, ela é criada automaticamente
+- Lookups/Customer gravam apenas o GUID (sem FK no PostgreSQL)
+- Picklists gravam apenas o valor numérico (sem o rótulo da opção)
 - Apenas atributos customizados e o Primary Id são considerados; demais atributos de sistema são ignorados
-- Tipos não mapeados (Lookup, Picklist, Virtual, etc.) são ignorados com aviso no console
+- Tipos não mapeados são ignorados com aviso no console
 - Valores nulos no Dataverse são omitidos no INSERT (a coluna fica `NULL` no PostgreSQL se não houver default)
 - Colunas já existentes não são recriadas (`IF NOT EXISTS`)
 - O arquivo `appsettings.json` contém credenciais — **não versione este arquivo**

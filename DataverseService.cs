@@ -155,6 +155,11 @@ namespace DataverseToPostgreSQL
                 case AttributeTypeCode.Boolean:
                 case AttributeTypeCode.DateTime:
                 case AttributeTypeCode.Uniqueidentifier:
+                case AttributeTypeCode.Lookup:
+                case AttributeTypeCode.Customer:
+                case AttributeTypeCode.Picklist:
+                case AttributeTypeCode.State:
+                case AttributeTypeCode.Status:
                     return true;
                 default:
                     return false;

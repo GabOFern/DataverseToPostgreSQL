@@ -50,12 +50,11 @@ namespace DataverseToPostgreSQL
                     postgresSchema.Add((attr.LogicalName, postgresType));
                 }
 
+                string tableName = settings.Dataverse.EntityName;
+                Console.WriteLine($"Tabela PostgreSQL de destino: '{tableName}'");
+
                 var postgresService = new PostgresService(settings.PostgreSQL.ConnectionString);
-                var fieldMapping = postgresService.CreateColumnsFromSchema(
-                    settings.PostgreSQL.TableName,
-                    postgresSchema,
-                    settings.Dataverse.FieldPrefix
-                );
+                var fieldMapping = postgresService.CreateColumnsFromSchema(tableName, postgresSchema);
 
                 if (fieldMapping.Count == 0)
                 {
@@ -135,7 +134,7 @@ namespace DataverseToPostgreSQL
                         continue;
                     }
 
-                    postgresService.InsertRecord(settings.PostgreSQL.TableName, values);
+                    postgresService.InsertRecord(settings.Dataverse.EntityName, values);
                     count++;
                     Console.WriteLine($"[Insert] Registro inserido. Total: {count}");
                 }
@@ -183,7 +182,13 @@ namespace DataverseToPostgreSQL
                 case AttributeTypeCode.DateTime:
                     return "timestamp without time zone";
                 case AttributeTypeCode.Uniqueidentifier:
+                case AttributeTypeCode.Lookup:
+                case AttributeTypeCode.Customer:
                     return "uuid";
+                case AttributeTypeCode.Picklist:
+                case AttributeTypeCode.State:
+                case AttributeTypeCode.Status:
+                    return "integer";
                 default:
                     return null;
             }
@@ -214,6 +219,19 @@ namespace DataverseToPostgreSQL
                         if (rawValue is Guid guid)
                             return guid;
                         return Guid.Parse(rawValue.ToString());
+                    case AttributeTypeCode.Lookup:
+                    case AttributeTypeCode.Customer:
+                        if (rawValue is EntityReference entityRef)
+                            return entityRef.Id;
+                        if (rawValue is Guid lookupGuid)
+                            return lookupGuid;
+                        return Guid.Parse(rawValue.ToString());
+                    case AttributeTypeCode.Picklist:
+                    case AttributeTypeCode.State:
+                    case AttributeTypeCode.Status:
+                        if (rawValue is OptionSetValue optionSet)
+                            return optionSet.Value;
+                        return Convert.ToInt32(rawValue);
                     default:
                         Console.WriteLine($"[Aviso] Tipo não suportado para inserção: {attributeType} ({attributeName})");
                         return null;

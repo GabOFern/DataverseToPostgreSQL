@@ -18,10 +18,24 @@ namespace DataverseToPostgreSQL
 
         public List<(string AttributeLogicalName, string ColumnName)> CreateColumnsFromSchema(
             string tableName,
-            List<(string LogicalName, string PostgresType)> schema,
-            string fieldPrefix)
+            List<(string LogicalName, string PostgresType)> schema)
         {
             var fieldMapping = new List<(string AttributeLogicalName, string ColumnName)>();
+            var validColumns = new List<(string LogicalName, string PostgresType)>();
+
+            foreach (var column in schema)
+            {
+                if (!SafeIdentifierRegex.IsMatch(column.LogicalName))
+                {
+                    Console.WriteLine($"[Aviso] Nome de coluna inválido: '{column.LogicalName}'. Ignorando.");
+                    continue;
+                }
+
+                validColumns.Add(column);
+            }
+
+            if (validColumns.Count == 0)
+                return fieldMapping;
 
             try
             {
@@ -30,49 +44,55 @@ namespace DataverseToPostgreSQL
                     conn.Open();
                     Console.WriteLine("Conexão com o PostgreSQL estabelecida com sucesso!");
 
-                    foreach (var column in schema)
+                    if (!TableExists(conn, tableName))
                     {
-                        string columnName = ToColumnName(column.LogicalName, fieldPrefix);
+                        Console.WriteLine($"[Table] Criando tabela '{tableName}'...");
+                        CreateTable(conn, tableName, validColumns);
+                        Console.WriteLine($"[Table] Tabela '{tableName}' criada com {validColumns.Count} coluna(s).");
 
-                        if (!SafeIdentifierRegex.IsMatch(columnName))
+                        foreach (var column in validColumns)
+                            fieldMapping.Add((column.LogicalName, column.LogicalName));
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[Table] Tabela '{tableName}' já existe.");
+
+                        foreach (var column in validColumns)
                         {
-                            Console.WriteLine($"[Aviso] Nome de coluna inválido gerado a partir de '{column.LogicalName}': '{columnName}'. Ignorando.");
-                            continue;
-                        }
+                            Console.WriteLine($"[Column] Criando/verificando '{column.LogicalName}' ({column.PostgresType})...");
 
-                        Console.WriteLine($"[Column] Criando/verificando '{columnName}' ({column.PostgresType})...");
+                            string sql = $"ALTER TABLE {QuoteIdent(tableName)} ADD COLUMN IF NOT EXISTS {QuoteIdent(column.LogicalName)} {column.PostgresType};";
 
-                        string sql = $"ALTER TABLE {QuoteIdent(tableName)} ADD COLUMN IF NOT EXISTS {QuoteIdent(columnName)} {column.PostgresType};";
-
-                        try
-                        {
-                            using (var cmd = new NpgsqlCommand(sql, conn))
+                            try
                             {
-                                cmd.ExecuteNonQuery();
-                            }
+                                using (var cmd = new NpgsqlCommand(sql, conn))
+                                {
+                                    cmd.ExecuteNonQuery();
+                                }
 
-                            Console.WriteLine($"[Column] '{columnName}' pronto.");
-                            fieldMapping.Add((column.LogicalName, columnName));
-                        }
-                        catch (NpgsqlException ex)
-                        {
-                            Console.WriteLine($"[Erro PostgreSQL] Falha ao criar coluna '{columnName}': {ex.Message}");
-                            if (ex.InnerException != null)
-                                Console.WriteLine($"Exceção Interna: {ex.InnerException.Message}");
+                                Console.WriteLine($"[Column] '{column.LogicalName}' pronto.");
+                                fieldMapping.Add((column.LogicalName, column.LogicalName));
+                            }
+                            catch (NpgsqlException ex)
+                            {
+                                Console.WriteLine($"[Erro PostgreSQL] Falha ao criar coluna '{column.LogicalName}': {ex.Message}");
+                                if (ex.InnerException != null)
+                                    Console.WriteLine($"Exceção Interna: {ex.InnerException.Message}");
+                            }
                         }
                     }
                 }
             }
             catch (NpgsqlException ex)
             {
-                Console.WriteLine($"[Erro PostgreSQL] Falha ao criar colunas na tabela '{tableName}':");
+                Console.WriteLine($"[Erro PostgreSQL] Falha ao criar tabela/colunas '{tableName}':");
                 Console.WriteLine($"Mensagem: {ex.Message}");
                 if (ex.InnerException != null)
                     Console.WriteLine($"Exceção Interna: {ex.InnerException.Message}");
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Erro Geral] Falha ao criar colunas na tabela '{tableName}':");
+                Console.WriteLine($"[Erro Geral] Falha ao criar tabela/colunas '{tableName}':");
                 Console.WriteLine($"Mensagem: {ex.Message}");
                 Console.WriteLine($"Stack Trace: {ex.StackTrace}");
                 if (ex.InnerException != null)
@@ -109,18 +129,58 @@ namespace DataverseToPostgreSQL
             }
         }
 
-        public static string ToColumnName(string logicalName, string fieldPrefix)
+        private static bool TableExists(NpgsqlConnection conn, string tableName)
         {
-            if (string.IsNullOrEmpty(logicalName))
-                return logicalName;
+            ParseTableName(tableName, out string schemaName, out string bareTableName);
 
-            if (!string.IsNullOrEmpty(fieldPrefix) &&
-                logicalName.StartsWith(fieldPrefix, StringComparison.OrdinalIgnoreCase))
+            const string sql = @"
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = @schema
+                  AND table_name = @table
+                LIMIT 1;";
+
+            using (var cmd = new NpgsqlCommand(sql, conn))
             {
-                return logicalName.Substring(fieldPrefix.Length);
+                cmd.Parameters.AddWithValue("@schema", schemaName);
+                cmd.Parameters.AddWithValue("@table", bareTableName);
+                return cmd.ExecuteScalar() != null;
             }
+        }
 
-            return logicalName;
+        private static void CreateTable(
+            NpgsqlConnection conn,
+            string tableName,
+            List<(string LogicalName, string PostgresType)> columns)
+        {
+            var definitions = columns.Select(c => $"{QuoteIdent(c.LogicalName)} {c.PostgresType}");
+            string sql = $"CREATE TABLE {QuoteIdent(tableName)} ({string.Join(", ", definitions)});";
+
+            using (var cmd = new NpgsqlCommand(sql, conn))
+            {
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        private static void ParseTableName(string tableName, out string schemaName, out string bareTableName)
+        {
+            if (string.IsNullOrWhiteSpace(tableName))
+                throw new ArgumentException("Nome de tabela inválido.", nameof(tableName));
+
+            if (tableName.Contains("."))
+            {
+                var parts = tableName.Split('.');
+                if (parts.Length != 2)
+                    throw new ArgumentException($"Nome de tabela inválido: '{tableName}'.", nameof(tableName));
+
+                schemaName = parts[0];
+                bareTableName = parts[1];
+            }
+            else
+            {
+                schemaName = "public";
+                bareTableName = tableName;
+            }
         }
 
         private static string QuoteIdent(string identifier)

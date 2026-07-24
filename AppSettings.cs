@@ -9,13 +9,11 @@ namespace DataverseToPostgreSQL
     public class PostgreSQLSettings
     {
         public string ConnectionString { get; set; }
-        public string TableName { get; set; }
     }
 
     public class DataverseSettings
     {
         public string ConnectionString { get; set; }
         public string EntityName { get; set; }
-        public string FieldPrefix { get; set; }
     }
 }
